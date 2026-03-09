@@ -21,7 +21,7 @@ def get_vector_store():
     return vector_store
 
 
-def get_rag_chain():
+def get_rag_chain(k: int = 5):
     store = get_vector_store()
-    retriever = LegalSearchRetriever(search_fn=store.search_similar, k=5)
+    retriever = LegalSearchRetriever(search_fn=store.search_similar, k=k)
     return create_rag_chain(get_llm(), retriever)

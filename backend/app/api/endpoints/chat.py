@@ -36,9 +36,16 @@ async def chat(request: ChatRequest) -> StreamingResponse:
 
     last_message = user_messages[-1].content
 
+    # Long query truncation
+    if len(last_message) > 2000:
+        last_message = last_message[:2000]
+
+    # Context window protection: fewer retrieval docs for long queries
+    k = 3 if len(last_message) > 1000 else 5
+
     async def generate():  # noqa: C901
         try:
-            chain = get_rag_chain()
+            chain = get_rag_chain(k=k)
         except Exception as exc:
             logger.error("Failed to initialise RAG chain: %s", exc)
             raise HTTPException(status_code=503, detail="Service unavailable") from exc
