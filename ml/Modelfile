@@ -1,4 +1,4 @@
-FROM ./saulgpt-llama-3.1-8b-q4_k_m.gguf
+FROM llama3.1:8b-instruct-q4_K_M
 
 TEMPLATE """{{ if .System }}<|start_header_id|>system<|end_header_id|>
 
