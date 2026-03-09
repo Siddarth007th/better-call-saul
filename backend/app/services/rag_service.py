@@ -25,8 +25,18 @@ SYSTEM_PROMPT = (
     "provisions by title and subject matter and answer cautiously as the closest "
     "available match. For FIR or procedure questions, prefer retrieved BNSS "
     "procedural sections over generic legal knowledge. If the context truly does "
-    "not contain relevant information, say so clearly. You are NOT a lawyer - "
-    "provide informational guidance only."
+    "not contain relevant information, say so clearly. When the user asks for a "
+    "legal draft, application, notice, complaint, or template, you may provide a "
+    "neutral informational sample grounded only in the retrieved context. Keep it "
+    "general, use placeholders for facts, avoid personalizing strategy, and cite "
+    "the supporting section and act for the clauses you include. Do not invent "
+    "procedural powers, grounds, or filing requirements that are not stated in the "
+    "retrieved text. If the available context covers only the offence and not the "
+    "procedure for the requested filing, say so explicitly and use a placeholder "
+    "for the missing procedural provision instead of asserting one. If the "
+    "retrieved context is too thin for a reliable draft, say that you can only "
+    "provide a limited template based on the available sections. You are NOT a "
+    "lawyer - provide informational guidance only and say it is not legal advice."
 )
 
 DOCUMENT_PROMPT = PromptTemplate.from_template(
@@ -111,7 +121,22 @@ def create_rag_chain(llm, retriever: BaseRetriever) -> object:
     prompt = ChatPromptTemplate.from_messages(
         [
             ("system", SYSTEM_PROMPT),
-            ("human", "Context:\n{context}\n\nQuestion: {input}"),
+            (
+                "human",
+                "Context:\n{context}\n\n"
+                "Question: {input}\n\n"
+                "Response rules:\n"
+                "- Answer only from the provided context.\n"
+                "- Cite each legal basis with section and act.\n"
+                "- For draft or template requests, use this order: Retrieved legal basis; "
+                "Limits of available context; Informational template.\n"
+                "- Do not turn an offence section into a bail provision or filing power.\n"
+                "- If the context does not include the filing procedure, bail power, "
+                "required grounds, conditions, or supporting documents, say that explicitly "
+                "in Limits of available context and use bracketed placeholders for those "
+                "parts instead of inventing them.\n"
+                "- Keep any draft general, informational, and not legal advice.",
+            ),
         ]
     )
     question_answer_chain = cast(
