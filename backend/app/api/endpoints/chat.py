@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +27,52 @@ DATA_STREAM_HEADERS = {
     "X-Vercel-AI-Data-Stream": "v1",
 }
 
+_GREETING_RE = re.compile(
+    r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|thanks?|thank you)$",
+    re.IGNORECASE,
+)
+_META_RE = re.compile(
+    r"(?:what can you do|who are you|help|how do you work|what do you help with)",
+    re.IGNORECASE,
+)
+_LEGAL_RE = re.compile(
+    r"\b(?:law|legal|section|article|act|code|bns|bnss|bsa|ipc|constitution|fir|bail|court|judge|petition|complaint|notice|affidavit|agreement|draft|template|offence|offense|crime|punishment|arrest|police|evidence|procedure|theft|murder|defamation|cyber)\b",
+    re.IGNORECASE,
+)
+
+
+def _stream_text_response(message: str):
+    yield DataStreamText(message).format()
+
+
+def _route_message(message: str) -> tuple[str, str | None]:
+    normalized = " ".join(message.strip().split())
+
+    if _GREETING_RE.fullmatch(normalized):
+        return (
+            "direct",
+            "Hello. I am SaulGPT, a legal research assistant for Indian law. "
+            "Ask me about BNS, BNSS, BSA, IPC, constitutional provisions, "
+            "FIR procedure, bail, or legal drafting.",
+        )
+
+    if _META_RE.search(normalized):
+        return (
+            "direct",
+            "I help with Indian legal research and drafting support. I can "
+            "answer questions about statutes, sections, procedure, citations, "
+            "and provide limited legal templates grounded in retrieved legal text.",
+        )
+
+    if _LEGAL_RE.search(normalized):
+        return ("rag", None)
+
+    return (
+        "direct",
+        "I am limited to Indian legal research and legal drafting support. "
+        "Please ask a legal question about statutes, procedure, citations, or legal documents.",
+    )
+
 
 @router.post("/chat")
 async def chat(request: ChatRequest) -> StreamingResponse:
@@ -40,12 +87,21 @@ async def chat(request: ChatRequest) -> StreamingResponse:
     if len(last_message) > 2000:
         last_message = last_message[:2000]
 
+    route, direct_response = _route_message(last_message)
+
+    if route == "direct" and direct_response is not None:
+        return StreamingResponse(
+            _stream_text_response(direct_response),
+            media_type="text/event-stream",
+            headers=DATA_STREAM_HEADERS,
+        )
+
     # Context window protection: fewer retrieval docs for long queries
     k = 3 if len(last_message) > 1000 else 5
 
     async def generate():  # noqa: C901
         try:
-            chain = get_rag_chain(k=k)
+            chain: Any = get_rag_chain(k=k)
         except Exception as exc:
             logger.error("Failed to initialise RAG chain: %s", exc)
             raise HTTPException(status_code=503, detail="Service unavailable") from exc
