@@ -1,0 +1,105 @@
+"""Streaming chat endpoint using Vercel AI SDK Data Stream Protocol."""
+
+from __future__ import annotations
+
+# pyright: reportMissingImports=false
+
+import json
+import logging
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+
+from ai_datastream.stream_parts import DataStreamPart, DataStreamText
+
+from app.dependencies import get_rag_chain
+from app.models.schemas import ChatRequest
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+DATA_STREAM_HEADERS = {
+    "Content-Type": "text/plain; charset=utf-8",
+    "X-Vercel-AI-Data-Stream": "v1",
+}
+
+
+@router.post("/chat")
+async def chat(request: ChatRequest) -> StreamingResponse:
+    user_messages = [m for m in request.messages if m.role == "user"]
+
+    if not user_messages or not user_messages[-1].content.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+
+    last_message = user_messages[-1].content
+
+    async def generate():  # noqa: C901
+        try:
+            chain = get_rag_chain()
+        except Exception as exc:
+            logger.error("Failed to initialise RAG chain: %s", exc)
+            raise HTTPException(status_code=503, detail="Service unavailable") from exc
+
+        context_docs: list[Any] = []
+
+        try:
+            async for chunk in chain.astream({"input": last_message}):
+                if "answer" in chunk and chunk["answer"]:
+                    yield DataStreamText(chunk["answer"]).format()
+                if "context" in chunk:
+                    context_docs = chunk["context"]
+        except ConnectionRefusedError as exc:
+            logger.error("Ollama connection refused: %s", exc)
+            yield DataStreamPart(
+                "e",
+                json.dumps({"error": "Ollama is unavailable (503)"}),
+            ).format()
+            return
+        except Exception as exc:
+            exc_type = type(exc).__name__
+            exc_module = type(exc).__module__ or ""
+
+            # httpx.ConnectError or similar connection failures → Ollama down
+            if "ConnectError" in exc_type or "ConnectionRefused" in exc_type:
+                logger.error("Ollama connection error: %s", exc)
+                yield DataStreamPart(
+                    "e",
+                    json.dumps({"error": "Ollama is unavailable (503)"}),
+                ).format()
+                return
+
+            # psycopg2.OperationalError → pgvector down
+            if "OperationalError" in exc_type and "psycopg2" in exc_module:
+                logger.error("pgvector connection error: %s", exc)
+                yield DataStreamPart(
+                    "e",
+                    json.dumps({"error": "pgvector is unavailable (503)"}),
+                ).format()
+                return
+
+            logger.exception("Unexpected error during streaming")
+            yield DataStreamPart(
+                "e",
+                json.dumps({"error": "Internal server error"}),
+            ).format()
+            return
+
+        for doc in context_docs:
+            citation = {
+                "type": "citation",
+                "data": {
+                    "title": doc.metadata.get("title", ""),
+                    "section": doc.metadata.get("section", ""),
+                    "act": doc.metadata.get("act", ""),
+                    "content": doc.page_content[:200],
+                },
+            }
+            yield DataStreamPart("d", citation).format()
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers=DATA_STREAM_HEADERS,
+    )
