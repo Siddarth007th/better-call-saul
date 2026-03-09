@@ -15,6 +15,7 @@ from ai_datastream.stream_parts import DataStreamPart, DataStreamText
 
 from app.dependencies import get_rag_chain
 from app.models.schemas import ChatRequest
+from app.services.rag_service import maybe_append_disclaimer
 
 logger = logging.getLogger(__name__)
 
@@ -43,10 +44,12 @@ async def chat(request: ChatRequest) -> StreamingResponse:
             raise HTTPException(status_code=503, detail="Service unavailable") from exc
 
         context_docs: list[Any] = []
+        full_answer: list[str] = []
 
         try:
             async for chunk in chain.astream({"input": last_message}):
                 if "answer" in chunk and chunk["answer"]:
+                    full_answer.append(chunk["answer"])
                     yield DataStreamText(chunk["answer"]).format()
                 if "context" in chunk:
                     context_docs = chunk["context"]
@@ -85,6 +88,10 @@ async def chat(request: ChatRequest) -> StreamingResponse:
                 json.dumps({"error": "Internal server error"}),
             ).format()
             return
+
+        disclaimer = maybe_append_disclaimer("".join(full_answer), last_message)
+        if disclaimer:
+            yield DataStreamText(disclaimer).format()
 
         for doc in context_docs:
             citation = {

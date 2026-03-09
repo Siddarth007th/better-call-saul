@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # pyright: reportMissingImports=false, reportUnknownVariableType=false, reportUnknownParameterType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUntypedBaseClass=false, reportMissingParameterType=false
 
+import re
 from collections.abc import Callable
 
 from langchain_classic.chains import create_retrieval_chain
@@ -41,6 +42,32 @@ class LegalSearchRetriever(BaseRetriever):
             documents.append(Document(page_content=result.content, metadata=metadata))
 
         return documents
+
+
+_LEGAL_REF_RE = re.compile(
+    r"Section\s+\d+|Article\s+\d+|BNS|IPC|Constitution",
+    re.IGNORECASE,
+)
+
+_LEGAL_QUERY_RE = re.compile(
+    r"\b(?:law|section|act|court|legal|crime|punishment|bail|fir)\b",
+    re.IGNORECASE,
+)
+
+_NO_REF_DISCLAIMER = (
+    "\n\n*Note: This response could not find relevant statutory references. "
+    "Please verify with official legal sources.*"
+)
+
+
+def maybe_append_disclaimer(answer: str, question: str) -> str | None:
+    """Return the disclaimer suffix if the answer lacks statutory references
+    and the question appears legal in nature.  Returns ``None`` otherwise."""
+    if _LEGAL_REF_RE.search(answer):
+        return None
+    if not _LEGAL_QUERY_RE.search(question):
+        return None
+    return _NO_REF_DISCLAIMER
 
 
 def create_rag_chain(llm, retriever: BaseRetriever):
