@@ -609,3 +609,4 @@ curl -N -X POST http://localhost:8000/api/chat -H "Content-Type: application/jso
 ```
 
 If you keep this mental model clear - prompt rules vs retrieval data vs model weights - the codebase becomes much easier to work with.
+# Saul
